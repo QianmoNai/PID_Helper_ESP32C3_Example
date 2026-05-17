@@ -71,13 +71,13 @@ void app_controller_init(app_controller_t *controller)
              APP_SPEED_PID_KI,
              APP_SPEED_PID_KD,
              APP_FOC_VOLTAGE_LIMIT,
-             APP_FOC_VOLTAGE_LIMIT);
+             APP_SPEED_PID_SUM_LIMIT);
     pid_init(&controller->position_pid,
              APP_POSITION_PID_KP,
              APP_POSITION_PID_KI,
              APP_POSITION_PID_KD,
              APP_POSITION_SPEED_LIMIT,
-             APP_POSITION_SPEED_LIMIT);
+             APP_POSITION_PID_SUM_LIMIT);
 }
 
 void app_controller_set_ready(app_controller_t *controller, bool sensor_ok, bool foc_ready)
@@ -112,11 +112,14 @@ app_command_result_t app_controller_handle_command(app_controller_t *controller,
 
     case PID_HELPER_CMD_MODE:
         result.should_ack = true;
-        controller->control_mode = (command->arg0 >= 0.5f) ? APP_MODE_OPEN : APP_MODE_CLOSED;
-        pid_reset(&controller->speed_pid);
-        pid_reset(&controller->position_pid);
-        controller->last_speed_uq = 0.0f;
-        controller->last_position_speed_target_rad_s = 0.0f;
+        const app_control_mode_t new_control_mode = (command->arg0 >= 0.5f) ? APP_MODE_OPEN : APP_MODE_CLOSED;
+        if (controller->control_mode != new_control_mode) {
+            controller->control_mode = new_control_mode;
+            pid_reset(&controller->speed_pid);
+            pid_reset(&controller->position_pid);
+            controller->last_speed_uq = 0.0f;
+            controller->last_position_speed_target_rad_s = 0.0f;
+        }
         result.ok = true;
         result.value = (float)controller->control_mode;
         break;
@@ -154,11 +157,14 @@ app_command_result_t app_controller_handle_command(app_controller_t *controller,
 
     case PID_HELPER_CMD_APPMODE:
         result.should_ack = true;
-        controller->loop_mode = (command->arg0 >= 0.5f) ? APP_LOOP_POSITION : APP_LOOP_SPEED;
-        pid_reset(&controller->speed_pid);
-        pid_reset(&controller->position_pid);
-        controller->last_speed_uq = 0.0f;
-        controller->last_position_speed_target_rad_s = 0.0f;
+        const app_loop_mode_t new_loop_mode = (command->arg0 >= 0.5f) ? APP_LOOP_POSITION : APP_LOOP_SPEED;
+        if (controller->loop_mode != new_loop_mode) {
+            controller->loop_mode = new_loop_mode;
+            pid_reset(&controller->speed_pid);
+            pid_reset(&controller->position_pid);
+            controller->last_speed_uq = 0.0f;
+            controller->last_position_speed_target_rad_s = 0.0f;
+        }
         result.ok = true;
         result.value = (float)controller->loop_mode;
         break;

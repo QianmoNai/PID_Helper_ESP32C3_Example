@@ -8,6 +8,7 @@
 #include "esp_check.h"
 
 #define AS5600_ADDR              0x36
+#define AS5600_STATUS_REG        0x0B
 #define AS5600_RAW_ANGLE_REG     0x0C
 #define AS5600_CPR               4096.0f
 #define AS5600_TWO_PI            6.28318530717958647692f
@@ -53,7 +54,24 @@ esp_err_t as5600_init(as5600_t *sensor)
                         "as5600",
                         "add i2c device failed");
 
+    ESP_RETURN_ON_ERROR(as5600_read_status(sensor, &sensor->status), "as5600", "read status failed");
     return as5600_update(sensor, 0.001f);
+}
+
+esp_err_t as5600_read_status(as5600_t *sensor, uint8_t *status)
+{
+    uint8_t reg = AS5600_STATUS_REG;
+    uint8_t value = 0;
+    esp_err_t err = i2c_master_transmit_receive(sensor->dev, &reg, 1, &value, 1, 20);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    sensor->status = value;
+    if (status != NULL) {
+        *status = value;
+    }
+    return ESP_OK;
 }
 
 esp_err_t as5600_update(as5600_t *sensor, float dt_s)
@@ -70,6 +88,8 @@ esp_err_t as5600_update(as5600_t *sensor, float dt_s)
     const float angle_norm = as5600_normalize_pm_pi(angle_raw);
 
     if (!sensor->initialized) {
+        sensor->count = count;
+        sensor->last_count = count;
         sensor->angle_raw_rad = angle_raw;
         sensor->angle_norm_rad = angle_norm;
         sensor->angle_continuous_rad = angle_norm;
@@ -82,6 +102,8 @@ esp_err_t as5600_update(as5600_t *sensor, float dt_s)
     }
 
     const float delta = as5600_shortest_delta(angle_norm, sensor->last_angle_norm_rad);
+    sensor->last_count = sensor->count;
+    sensor->count = count;
     sensor->angle_raw_rad = angle_raw;
     sensor->angle_norm_rad = angle_norm;
     sensor->angle_continuous_rad += delta;

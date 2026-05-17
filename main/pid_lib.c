@@ -55,16 +55,14 @@ void pid_reset(pid_controller_t *pid)
 
 float pid_update(pid_controller_t *pid, float error, float dt_s)
 {
-    if (dt_s <= 0.0f) {
-        dt_s = 0.001f;
-    }
+    (void)dt_s;
 
-    pid->integral += error * dt_s;
+    pid->integral += error;
     pid->integral = clampf(pid->integral, pid->integral_limit);
 
     float derivative = 0.0f;
     if (pid->has_previous_error) {
-        derivative = (error - pid->previous_error) / dt_s;
+        derivative = error - pid->previous_error;
     }
     pid->previous_error = error;
     pid->has_previous_error = true;
