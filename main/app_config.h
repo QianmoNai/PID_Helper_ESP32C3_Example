@@ -9,7 +9,7 @@
 #define APP_PWM_GPIO_B                7
 #define APP_PWM_GPIO_C                10
 #define APP_PWM_FREQ_HZ               20000
-#define APP_PWM_TIMER_BITS            12
+#define APP_PWM_TIMER_BITS            11
 
 #define APP_ENABLE_GPIO               3
 #define APP_ENABLE_ACTIVE_HIGH        1

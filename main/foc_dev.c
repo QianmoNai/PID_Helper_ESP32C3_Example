@@ -12,11 +12,16 @@
 #define FOC_SQRT3 1.73205080756887729353f
 #define FOC_TWO_PI 6.28318530717958647692f
 #define FOC_PI_2 1.57079632679489661923f
+#define FOC_3PI_2 4.71238898038468985769f
 #define FOC_LEDC_MODE LEDC_LOW_SPEED_MODE
 #define FOC_LEDC_TIMER LEDC_TIMER_0
 #define FOC_LEDC_CH_A LEDC_CHANNEL_0
 #define FOC_LEDC_CH_B LEDC_CHANNEL_1
 #define FOC_LEDC_CH_C LEDC_CHANNEL_2
+#define FOC_ALIGNMENT_MAX_RETRY 3
+#define FOC_ALIGNMENT_ANGLE_EPSILON 0.001f
+#define FOC_ALIGNMENT_SWEEP_STEPS 1000
+#define FOC_ALIGNMENT_SWEEP_STEP_MS 2
 
 static float clampf(float value, float min_value, float max_value)
 {
@@ -171,51 +176,64 @@ esp_err_t foc_align_sensor(foc_t *foc, as5600_t *sensor)
 
     foc->aligned = false;
     foc_set_enable(foc, true);
-
-    foc->zero_electric_angle = 0.0f;
-    foc->sensor_direction = 1;
     foc->aligned = true;
 
-    set_pwm_voltage(foc,
-                    foc->supply_voltage * 0.5f,
-                    foc->supply_voltage * 0.5f,
-                    foc->supply_voltage * 0.5f);
-    vTaskDelay(pdMS_TO_TICKS(100));
+    for (int retry = 0; retry < FOC_ALIGNMENT_MAX_RETRY; ++retry) {
+        foc->zero_electric_angle = 0.0f;
+        foc->sensor_direction = 1;
 
-    foc_set_torque_voltage(foc, foc->alignment_voltage, 0.0f);
-    vTaskDelay(pdMS_TO_TICKS(600));
-    ESP_RETURN_ON_ERROR(sensor_update_many(sensor, 5, 0.002f), "foc", "alignment read failed");
-    const float start_angle = sensor->angle_norm_rad;
+        set_pwm_voltage(foc,
+                        foc->supply_voltage * 0.5f,
+                        foc->supply_voltage * 0.5f,
+                        foc->supply_voltage * 0.5f);
+        vTaskDelay(pdMS_TO_TICKS(100));
 
-    foc->zero_electric_angle = 0.0f;
-    set_pwm_voltage(foc,
-                    foc->supply_voltage * 0.5f,
-                    foc->supply_voltage * 0.5f,
-                    foc->supply_voltage * 0.5f);
-    vTaskDelay(pdMS_TO_TICKS(50));
-    foc_set_torque_voltage(foc, foc->alignment_voltage, FOC_PI_2 / (float)foc->pole_pairs);
-    vTaskDelay(pdMS_TO_TICKS(500));
-    ESP_RETURN_ON_ERROR(sensor_update_many(sensor, 5, 0.002f), "foc", "alignment direction read failed");
-    const float delta = as5600_shortest_delta(sensor->angle_norm_rad, start_angle);
-    foc->sensor_direction = (delta < 0.0f) ? -1 : 1;
+        foc_set_torque_voltage(foc, foc->alignment_voltage, 0.0f);
+        vTaskDelay(pdMS_TO_TICKS(1500));
+        ESP_RETURN_ON_ERROR(sensor_update_many(sensor, 4, 0.1f), "foc", "alignment start read failed");
+        const float start_angle = sensor->angle_continuous_rad;
 
-    set_pwm_voltage(foc,
-                    foc->supply_voltage * 0.5f,
-                    foc->supply_voltage * 0.5f,
-                    foc->supply_voltage * 0.5f);
-    vTaskDelay(pdMS_TO_TICKS(50));
-    foc->zero_electric_angle = 0.0f;
-    foc_set_torque_voltage(foc, foc->alignment_voltage, 0.0f);
-    vTaskDelay(pdMS_TO_TICKS(600));
-    ESP_RETURN_ON_ERROR(sensor_update_many(sensor, 5, 0.002f), "foc", "alignment zero read failed");
+        for (int step = 0; step <= FOC_ALIGNMENT_SWEEP_STEPS; ++step) {
+            const float electrical_target = FOC_3PI_2 *
+                                            (float)step /
+                                            (float)FOC_ALIGNMENT_SWEEP_STEPS;
+            foc_set_torque_voltage(foc,
+                                   foc->alignment_voltage,
+                                   electrical_target / (float)foc->pole_pairs);
+            vTaskDelay(pdMS_TO_TICKS(FOC_ALIGNMENT_SWEEP_STEP_MS));
+        }
 
-    foc->zero_electric_angle = normalize_0_2pi((float)foc->sensor_direction *
-                                               (float)foc->pole_pairs *
-                                               sensor->angle_norm_rad);
-    foc->aligned = true;
-    set_pwm_voltage(foc,
-                    foc->supply_voltage * 0.5f,
-                    foc->supply_voltage * 0.5f,
-                    foc->supply_voltage * 0.5f);
-    return ESP_OK;
+        vTaskDelay(pdMS_TO_TICKS(1500));
+        ESP_RETURN_ON_ERROR(sensor_update_many(sensor, 4, 0.1f), "foc", "alignment end read failed");
+        const float delta = sensor->angle_continuous_rad - start_angle;
+        if (fabsf(delta) <= FOC_ALIGNMENT_ANGLE_EPSILON) {
+            continue;
+        }
+
+        foc->sensor_direction = (delta > 0.0f) ? 1 : -1;
+        set_pwm_voltage(foc,
+                        foc->supply_voltage * 0.5f,
+                        foc->supply_voltage * 0.5f,
+                        foc->supply_voltage * 0.5f);
+        vTaskDelay(pdMS_TO_TICKS(50));
+
+        foc->zero_electric_angle = 0.0f;
+        foc_set_torque_voltage(foc, foc->alignment_voltage, 0.0f);
+        vTaskDelay(pdMS_TO_TICKS(600));
+        ESP_RETURN_ON_ERROR(sensor_update_many(sensor, 5, 0.002f), "foc", "alignment zero read failed");
+
+        foc->zero_electric_angle = normalize_0_2pi((float)foc->sensor_direction *
+                                                   (float)foc->pole_pairs *
+                                                   sensor->angle_norm_rad);
+        foc->aligned = true;
+        set_pwm_voltage(foc,
+                        foc->supply_voltage * 0.5f,
+                        foc->supply_voltage * 0.5f,
+                        foc->supply_voltage * 0.5f);
+        return ESP_OK;
+    }
+
+    foc->aligned = false;
+    foc_set_enable(foc, false);
+    return ESP_FAIL;
 }

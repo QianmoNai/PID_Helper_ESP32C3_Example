@@ -18,6 +18,19 @@ The firmware continuously emits PID Helper 36-byte telemetry frames and accepts 
 
 Change these defaults in `main/app_config.h` before wiring a different board. Check the board schematic before using these pins, especially boot strapping pins and USB-related pins.
 
+This ESP32-C3 example is wired as the 3PWM equivalent of the STM32H7 reference project:
+
+| STM32H7 reference | ESP32-C3 port | Connect to |
+| --- | --- | --- |
+| USART1 PA9/PA10 | native USB Serial/JTAG | PID Helper serial protocol |
+| I2C1 PB7/PB6 | GPIO4/GPIO5 | AS5600 SDA/SCL |
+| TIM8_CH1 PC6 | GPIO6 | Motor driver PWM/IN A |
+| TIM8_CH2 PC7 | GPIO7 | Motor driver PWM/IN B |
+| TIM8_CH3 PC8 | GPIO10 | Motor driver PWM/IN C |
+| PC9 enable | GPIO3 | Motor driver EN, active high |
+
+The ESP32-C3, AS5600, motor driver logic ground, and motor power supply ground must be common. Do not connect the motor phases directly to the ESP32-C3; connect them to the three-phase driver output terminals.
+
 ## Control Behavior
 
 Startup defaults to closed-loop speed mode with a `5.0 rad/s` target. The driver enable pin is held disabled while the AS5600 is initialized; if the encoder cannot be read or FOC alignment fails, the motor remains disabled while telemetry continues.
@@ -33,6 +46,7 @@ Startup defaults to closed-loop speed mode with a `5.0 rad/s` target. The driver
 | Control period | 1 ms |
 | Telemetry period | 20 ms |
 | PWM frequency | 20 kHz |
+| PWM resolution | 11-bit |
 | Supply voltage | 12.0 V |
 | Voltage limit | 3.0 V |
 | Alignment voltage | 3.0 V |
