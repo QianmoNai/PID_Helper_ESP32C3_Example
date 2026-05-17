@@ -103,8 +103,12 @@ app_command_result_t app_controller_handle_command(app_controller_t *controller,
         result.should_ack = true;
         if (controller->loop_mode == APP_LOOP_SPEED) {
             pid_set_gains(&controller->speed_pid, command->arg0, command->arg1, command->arg2);
+            pid_reset(&controller->speed_pid);
+            controller->last_speed_uq = 0.0f;
         } else {
             pid_set_gains(&controller->position_pid, command->arg0, command->arg1, command->arg2);
+            pid_reset(&controller->position_pid);
+            controller->last_position_speed_target_rad_s = 0.0f;
         }
         result.ok = true;
         result.value = 0.0f;
@@ -203,7 +207,7 @@ void app_controller_step(app_controller_t *controller,
         controller->open_uq = uq;
         controller->last_speed_uq = uq;
         controller->last_position_speed_target_rad_s = 0.0f;
-        foc_set_torque_voltage(foc, uq, sensor->angle_continuous_rad);
+        foc_set_torque_voltage(foc, uq, sensor->angle_raw_rad);
         if (controller->loop_mode == APP_LOOP_POSITION) {
             update_position_telemetry(controller, sensor, timestamp_ms);
             controller->telemetry.input = uq;
@@ -226,7 +230,7 @@ void app_controller_step(app_controller_t *controller,
                                                               -APP_POSITION_SPEED_LIMIT,
                                                               APP_POSITION_SPEED_LIMIT);
         controller->last_speed_uq = uq;
-        foc_set_torque_voltage(foc, uq, sensor->angle_continuous_rad);
+        foc_set_torque_voltage(foc, uq, sensor->angle_raw_rad);
         update_position_telemetry(controller, sensor, timestamp_ms);
         return;
     }
@@ -235,7 +239,7 @@ void app_controller_step(app_controller_t *controller,
     const float uq = pid_update(&controller->speed_pid, speed_error, dt_s);
     controller->last_speed_uq = uq;
     controller->last_position_speed_target_rad_s = 0.0f;
-    foc_set_torque_voltage(foc, uq, sensor->angle_continuous_rad);
+    foc_set_torque_voltage(foc, uq, sensor->angle_raw_rad);
     update_speed_telemetry(controller, sensor, timestamp_ms);
 }
 

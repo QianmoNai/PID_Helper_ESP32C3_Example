@@ -249,7 +249,6 @@ esp_err_t foc_align_sensor(foc_t *foc, as5600_t *sensor)
         vTaskDelay(pdMS_TO_TICKS(1500));
         ESP_RETURN_ON_ERROR(sensor_update_many(sensor, 4, 0.1f), "foc", "alignment end read failed");
 
-        foc->zero_electric_angle = electrical_angle(foc, sensor->angle_raw_rad);
         const float delta = sensor->angle_continuous_rad - start_angle;
         ESP_LOGI(TAG, "alignment retry %d: end_angle=%.5frad raw=%.5frad count=%u delta=%.5frad",
                  retry + 1,
@@ -263,6 +262,9 @@ esp_err_t foc_align_sensor(foc_t *foc, as5600_t *sensor)
         }
 
         foc->sensor_direction = (delta > 0.0f) ? 1 : -1;
+        foc->zero_electric_angle = normalize_0_2pi((float)foc->sensor_direction *
+                                                   (float)foc->pole_pairs *
+                                                   sensor->angle_raw_rad);
         foc->aligned = true;
         ESP_LOGI(TAG, "alignment ok: direction=%d zero_electric_angle=%.5frad",
                  foc->sensor_direction,
