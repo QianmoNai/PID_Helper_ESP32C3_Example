@@ -1,8 +1,136 @@
-# PID Helper STM32H7 电机控制示例
+# Documentation
 
-这是一个基于 STM32H723 + HAL 库的 PID Helper 下位机示例工程。当前代码实现了串口 DMA 协议通信、AS5600 编码器 DMA 读取、电压型 FOC、电机速度闭环，以及单圈位置-速度双闭环控制。
+**English** | [简体中文](#zh-cn)
 
-工程入口在 `Core/Src/main.c`，可移植驱动和控制模块主要放在 `User/` 目录。
+[English overview](../README.md) · [中文总览](../README.zh-CN.md)
+
+<a id="english"></a>
+
+GitHub shows the root [README.md](../README.md) by default. This directory keeps the Chinese protocol note and a preserved STM32H7 reference. The English protocol page is a translation of that note, not a different protocol.
+
+## English map
+
+| Guide | What it covers |
+| --- | --- |
+| [SERIAL_PROTOCOL.md](SERIAL_PROTOCOL.md) | English translation of the host serial-protocol requirements |
+| [下位机串口协议实现说明.md](下位机串口协议实现说明.md) | Chinese protocol note, kept as the original |
+| [This firmware](#this-firmware) | How this ESP32-C3 tree fills the protocol fields |
+| [STM32H7 reference](#stm32h7-reference) | Preserved STM32H723 notes. Those paths are not in this repository |
+
+<a id="this-firmware"></a>
+
+## This firmware
+
+Checked against `main/app_config.h`, `main/main.c`, `main/app_controller.c`, `main/as5600_dev.c`, `main/foc_dev.c`, and `main/pid_lib.c`.
+
+The protocol bytes use UART1, 115200 8N1, TX GPIO8, RX GPIO9. USB Serial/JTAG is the console (`sdkconfig.defaults` sets `CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG`) and is the port `idf.py monitor` opens. It is not the PID Helper link.
+
+AS5600 7-bit address is `0x36`. Status is register `0x0B`. Raw angle is register `0x0C` (12-bit count, 4096 counts per turn). I2C is port 0, GPIO4 SDA, GPIO5 SCL, 400 kHz, internal pull-ups on. Shaft speed for the speed loop is a low-pass of the shortest-angle delta, time constant `0.01 s`.
+
+| Setting | Value in this tree |
+| --- | ---: |
+| Control period | 1 ms |
+| Telemetry period | 20 ms |
+| Supply voltage | 12.0 V |
+| Voltage limit | 6.0 V |
+| Alignment voltage | 6.0 V |
+| Pole pairs | 7 |
+| Default mode | closed loop, speed loop, speed target `0.0 rad/s` |
+| Speed PID `Kp / Ki / Kd` | `0.08 / 0.002 / 0` |
+| Speed PID integral limit | `3000` |
+| Position PID `Kp / Ki / Kd` | `5.0 / 0 / 0` |
+| Position output limit | `10.0 rad/s` |
+| Position integral limit | `1000` |
+
+`pid_update()` adds the raw error into the integrator and takes the derivative as the difference of successive errors. It does not multiply or divide by `dt`.
+
+The telemetry task is created after alignment and then sends a 36-byte frame every 20 ms. It also sends while the driver is held off after a failed encoder init or a failed alignment. Alignment runs before that task exists, so the motion during alignment is not in the telemetry. Until the first `app_controller_step()`, the telemetry fields remain the zeros from initialization. `timestamp_ms` is `esp_timer_get_time() / 1000` on each control step.
+
+| Field | Closed speed loop (`APPMODE=0`) | Closed position loop (`APPMODE=1`) |
+| --- | --- | --- |
+| `actual` | Filtered shaft speed, `rad/s` | Single-turn angle, degree, `(-180, 180]` |
+| `target` | Speed target, `rad/s` | Position target, degree, `(-180, 180]` |
+| `input` | Speed-loop `Uq`, volts | Position-loop speed command, `rad/s` |
+| `error` | Target speed minus actual speed, `rad/s` | Shortest angle error, degree |
+| `kp/ki/kd` | Speed PID gains now in use | Position PID gains now in use |
+
+`app_normalize_degree()` subtracts or adds 360 degrees until the value is in `(-180, 180]`. An input of `-180` is stored as `180`.
+
+In open loop (`MODE=1`), `input` is the applied `Uq` after clamping to `±` the voltage limit, for either application mode. `OUT` is rejected outside open loop. `SP` is rejected outside closed loop. A rejected `OUT` or `SP` still returns a 20-byte ACK with status `0` and the value already in use (`open_uq`, or the current speed or position target). The reference pseudocode in the protocol note shows `0` for those rejections. `PID`, `MODE`, and `APPMODE` ACK after the change is stored. `MODE` and `APPMODE` use the same `>= 0.5` threshold as that pseudocode. An unknown command does not return an ACK. A bad checksum drops the frame. If the controller lock is not acquired within 50 ms, the firmware still returns a failure ACK with `value` 0. This tree does not send the image preamble from the protocol note.
+
+Alignment (`foc_align_sensor()`) drives the enable pin active and moves the shaft at the alignment voltage. If the encoder cannot be read, alignment is skipped and the driver stays off. If alignment fails, the driver is turned off. After success the enable pin stays active. The control task then waits 1 s and spends another 1 s in warmup without calling `app_controller_step()`. Warmup does not change the enable pin. Closed-loop steps start after that warmup.
+
+<a id="zh-cn"></a>
+
+## 简体中文
+
+[English](#english) | **简体中文**
+
+GitHub 默认显示根目录 [README.md](../README.md)。本目录保留中文协议说明，并保留一份 STM32H7 参考。英文协议页是该说明的译本，不是另一套协议。
+
+## 中文索引
+
+| 文档 | 内容 |
+| --- | --- |
+| [SERIAL_PROTOCOL.md](SERIAL_PROTOCOL.md) | 上位机串口协议要求的英文译本 |
+| [下位机串口协议实现说明.md](下位机串口协议实现说明.md) | 中文协议原文 |
+| [本仓库固件](#this-firmware-zh) | 本 ESP32-C3 工程如何填写协议字段 |
+| [STM32H7 参考](#stm32h7-reference) | 保留的 STM32H723 说明。这些路径不在本仓库中 |
+
+<a id="this-firmware-zh"></a>
+
+## 本仓库固件
+
+以下内容对照 `main/app_config.h`、`main/main.c`、`main/app_controller.c`、`main/as5600_dev.c`、`main/foc_dev.c` 和 `main/pid_lib.c`。
+
+协议字节走 UART1，115200 8N1，TX GPIO8，RX GPIO9。USB Serial/JTAG 是控制台（`sdkconfig.defaults` 中为 `CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG`），也是 `idf.py monitor` 打开的口，不是 PID Helper 链路。
+
+AS5600 的 7 位地址是 `0x36`。状态寄存器是 `0x0B`。原始角度寄存器是 `0x0C`（12 位，每圈 4096 计数）。I2C 使用端口 0，SDA GPIO4，SCL GPIO5，400 kHz，打开内部上拉。速度环使用的轴速度，是最短角增量经过时间常数 `0.01 s` 的低通滤波后的值。
+
+| 设置 | 本仓库中的值 |
+| --- | ---: |
+| 控制周期 | 1 ms |
+| 遥测周期 | 20 ms |
+| 电源电压 | 12.0 V |
+| 限压 | 6.0 V |
+| 对齐电压 | 6.0 V |
+| 极对数 | 7 |
+| 默认模式 | 闭环、速度环，速度目标 `0.0 rad/s` |
+| 速度 PID `Kp / Ki / Kd` | `0.08 / 0.002 / 0` |
+| 速度 PID 积分限幅 | `3000` |
+| 位置 PID `Kp / Ki / Kd` | `5.0 / 0 / 0` |
+| 位置环输出限幅 | `10.0 rad/s` |
+| 位置 PID 积分限幅 | `1000` |
+
+`pid_update()` 把原始误差累加进积分项，微分取相邻两次误差之差，不乘也不除 `dt`。
+
+遥测任务在对齐之后创建，然后每 20 ms 发送一帧 36 字节。编码器初始化失败或对齐失败、驱动保持关闭时，它也会发送。对齐发生在该任务创建之前，所以对齐过程中的转动不会进入遥测。第一次 `app_controller_step()` 之前，遥测字段保持初始化时的 0。`timestamp_ms` 在每次控制步进时取 `esp_timer_get_time() / 1000`。
+
+| 字段 | 闭环速度环（`APPMODE=0`） | 闭环位置环（`APPMODE=1`） |
+| --- | --- | --- |
+| `actual` | 滤波后的轴速度，`rad/s` | 单圈角度，度，`(-180, 180]` |
+| `target` | 速度目标，`rad/s` | 位置目标，度，`(-180, 180]` |
+| `input` | 速度环 `Uq`，伏特 | 位置环输出的速度指令，`rad/s` |
+| `error` | 目标速度减实际速度，`rad/s` | 最短角度误差，度 |
+| `kp/ki/kd` | 当前生效的速度 PID | 当前生效的位置 PID |
+
+`app_normalize_degree()` 通过加减 360 度把角度收进 `(-180, 180]`。输入 `-180` 会存成 `180`。
+
+开环（`MODE=1`）时，无论哪种应用模式，`input` 都是限压到电压限幅正负范围内之后实际应用的 `Uq`。非开环时 `OUT` 被拒绝。非闭环时 `SP` 被拒绝。被拒绝的 `OUT` 或 `SP` 仍返回 20 字节 ACK，状态为 `0`，`value` 为当前已经在用的值（`open_uq`，或当前速度目标 / 位置目标）。协议说明里的参考伪代码对这些拒绝写的是 `0`。`PID`、`MODE` 和 `APPMODE` 在新值写入后 ACK。`MODE` 和 `APPMODE` 与该伪代码一样，用 `>= 0.5` 作为阈值。未知命令不回 ACK。校验和错误则丢弃该帧。若 50 ms 内拿不到控制器锁，固件仍返回失败 ACK，`value` 为 0。本仓库不发送协议说明中的图片前导帧。
+
+对齐（`foc_align_sensor()`）会拉高使能脚，并以对齐电压转动电机轴。编码器读不到时跳过对齐，驱动保持关闭。对齐失败时关闭驱动。对齐成功后使能脚保持打开。控制任务随后等待 1 s，再预热 1 s，预热期间不调用 `app_controller_step()`，也不改变使能脚。预热结束后开始闭环步进。
+
+<a id="stm32h7-reference"></a>
+
+# STM32H7 参考说明
+
+> **Scope:** The text below is a preserved STM32H723 reference. It is not the ESP32-C3 firmware in this repository. `Core/`, `User/`, and `STM32H723XG_FLASH.ld` are not in this tree. The `3.0 V` limits and `5.0 rad/s` default speed in that note are not the values in `main/app_config.h` (`6.0 V` voltage limit and alignment voltage, `0.0 rad/s` speed target). The protocol port in this tree is UART1 on GPIO8/GPIO9.
+>
+> **范围：** 以下文字是保留的 STM32H723 参考说明，不是本仓库的 ESP32-C3 固件。`Core/`、`User/`、`STM32H723XG_FLASH.ld` 不在本仓库中。其中的限压 `3.0 V` 和默认速度 `5.0 rad/s` 不是 `main/app_config.h` 的值（本仓库限压和对齐电压为 `6.0 V`，默认速度目标为 `0.0 rad/s`）。本仓库的协议口是 UART1 GPIO8/GPIO9。
+
+参考工程基于 STM32H723 + HAL。说明中的行为包括串口 DMA 协议、AS5600 DMA 读取、电压型 FOC、速度闭环，以及单圈位置-速度双闭环。
+
+参考工程入口在 `Core/Src/main.c`，可移植驱动和控制模块主要放在 `User/` 目录。
 
 ## 功能概览
 
